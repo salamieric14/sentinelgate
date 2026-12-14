@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, type FormEvent } from "react";
+import { motion, AnimatePresence, MotionConfig } from "framer-motion";
 import {
   ShieldCheck,
   Lock,
@@ -13,6 +14,8 @@ import {
   AlertTriangle,
   CheckCircle2,
   RefreshCw,
+  Sun,
+  Moon,
 } from "lucide-react";
 
 type Role = "ADMIN" | "MANAGER" | "MEMBER";
@@ -57,6 +60,8 @@ interface AuditLog {
   created_at: string;
 }
 
+const APPLE_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
+
 const DEMO_ACCOUNTS = [
   {
     role: "ADMIN" as Role,
@@ -78,9 +83,53 @@ const DEMO_ACCOUNTS = [
   },
 ];
 
+function ThemeToggle({
+  dark,
+  onToggle,
+}: {
+  dark: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <motion.button
+      type="button"
+      whileHover={{ scale: 1.04 }}
+      whileTap={{ scale: 0.94 }}
+      onClick={onToggle}
+      aria-label={dark ? "Switch to light mode" : "Switch to dark mode"}
+      className="relative inline-flex h-9 items-center gap-1.5 rounded-full border border-black/[0.1] bg-white/85 px-3 text-xs font-semibold text-[#1d1d1f] shadow-sm backdrop-blur-md transition-colors hover:bg-white dark:border-white/[0.12] dark:bg-white/[0.08] dark:text-white dark:hover:bg-white/[0.14]"
+    >
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.span
+          key={dark ? "sun" : "moon"}
+          initial={{ opacity: 0, rotate: -60, scale: 0.6 }}
+          animate={{ opacity: 1, rotate: 0, scale: 1 }}
+          exit={{ opacity: 0, rotate: 60, scale: 0.6 }}
+          transition={{ duration: 0.22, ease: APPLE_EASE }}
+          className="inline-flex items-center gap-1.5"
+        >
+          {dark ? (
+            <>
+              <Sun className="h-3.5 w-3.5 text-amber-400" />
+              <span>Light</span>
+            </>
+          ) : (
+            <>
+              <Moon className="h-3.5 w-3.5 text-[#0071e3]" />
+              <span>Dark</span>
+            </>
+          )}
+        </motion.span>
+      </AnimatePresence>
+    </motion.button>
+  );
+}
+
 export function PortalApp() {
+  const [dark, setDark] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [tab, setTab] = useState<"projects" | "invoices" | "team" | "audit">(
     "projects"
   );
@@ -107,21 +156,46 @@ export function PortalApp() {
   const [newClient, setNewClient] = useState("");
   const [newBudget, setNewBudget] = useState("8500");
 
+  // Sync theme with localStorage & html.dark class
+  useEffect(() => {
+    const saved = window.localStorage.getItem("sg-theme");
+    const prefersDark = window.matchMedia(
+      "(prefers-color-scheme: dark)"
+    ).matches;
+    const initialDark = saved ? saved === "dark" : prefersDark;
+    setDark(initialDark);
+    document.documentElement.classList.toggle("dark", initialDark);
+  }, []);
+
+  function toggleTheme() {
+    setDark((prev) => {
+      const next = !prev;
+      document.documentElement.classList.toggle("dark", next);
+      window.localStorage.setItem("sg-theme", next ? "dark" : "light");
+      return next;
+    });
+  }
+
   const loadWorkspace = useCallback(async () => {
-    const [pRes, iRes, tRes, aRes] = await Promise.all([
-      fetch("/api/projects"),
-      fetch("/api/invoices"),
-      fetch("/api/team"),
-      fetch(
-        severityFilter === "ALL"
-          ? "/api/audit-logs"
-          : `/api/audit-logs?severity=${severityFilter}`
-      ),
-    ]);
-    if (pRes.ok) setProjects((await pRes.json()).projects);
-    if (iRes.ok) setInvoices((await iRes.json()).invoices);
-    if (tRes.ok) setMembers((await tRes.json()).members);
-    if (aRes.ok) setLogs((await aRes.json()).logs);
+    setRefreshing(true);
+    try {
+      const [pRes, iRes, tRes, aRes] = await Promise.all([
+        fetch("/api/projects"),
+        fetch("/api/invoices"),
+        fetch("/api/team"),
+        fetch(
+          severityFilter === "ALL"
+            ? "/api/audit-logs"
+            : `/api/audit-logs?severity=${severityFilter}`
+        ),
+      ]);
+      if (pRes.ok) setProjects((await pRes.json()).projects);
+      if (iRes.ok) setInvoices((await iRes.json()).invoices);
+      if (tRes.ok) setMembers((await tRes.json()).members);
+      if (aRes.ok) setLogs((await aRes.json()).logs);
+    } finally {
+      setTimeout(() => setRefreshing(false), 300);
+    }
   }, [severityFilter]);
 
   useEffect(() => {
@@ -208,10 +282,7 @@ export function PortalApp() {
     await loadWorkspace();
   }
 
-  async function handleProjectStatus(
-    id: string,
-    status: Project["status"]
-  ) {
+  async function handleProjectStatus(id: string, status: Project["status"]) {
     setBanner(null);
     const res = await fetch("/api/projects", {
       method: "PATCH",
@@ -228,10 +299,7 @@ export function PortalApp() {
     await loadWorkspace();
   }
 
-  async function handleInvoiceStatus(
-    id: string,
-    status: Invoice["status"]
-  ) {
+  async function handleInvoiceStatus(id: string, status: Invoice["status"]) {
     setBanner(null);
     const res = await fetch("/api/invoices", {
       method: "PATCH",
@@ -270,112 +338,154 @@ export function PortalApp() {
 
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center text-sm text-[#6e6e73]">
-        Loading SentinelGate...
+      <div className="flex min-h-screen items-center justify-center bg-[#f5f5f7] text-sm text-[#6e6e73] transition-colors duration-300 dark:bg-[#0b0d12] dark:text-[#a1a1a6]">
+        <motion.div
+          animate={{ opacity: [0.4, 1, 0.4] }}
+          transition={{ duration: 1.5, repeat: Infinity }}
+          className="flex items-center gap-2 font-medium"
+        >
+          <ShieldCheck className="h-5 w-5 text-emerald-500" />
+          Loading SentinelGate...
+        </motion.div>
       </div>
     );
   }
 
   if (!user) {
     return (
-      <div className="flex min-h-screen items-center justify-center px-4 py-12">
-        <div className="w-full max-w-4xl overflow-hidden rounded-[28px] border border-black/[0.08] bg-white shadow-[0_20px_50px_-20px_rgba(0,0,0,0.12)]">
-          <div className="grid md:grid-cols-5">
-            <div className="bg-[#1d1d1f] p-8 text-white md:col-span-2">
-              <div className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1 text-xs font-medium text-emerald-300">
-                <ShieldCheck className="h-3.5 w-3.5" />
-                RBAC + Audit Trail
-              </div>
-              <h1 className="mt-5 text-2xl font-semibold tracking-tight">
-                SentinelGate
-              </h1>
-              <p className="mt-2 text-sm leading-relaxed text-[#a1a1a6]">
-                Multi-tenant SaaS client portal demonstrating real server-side
-                Role-Based Access Control, scrypt password hashing, HMAC-signed
-                HttpOnly sessions, and immutable security audit logs.
-              </p>
+      <MotionConfig reducedMotion="user">
+        <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[#f5f5f7] px-4 py-12 transition-colors duration-300 dark:bg-[#0b0d12]">
+          <div
+            aria-hidden="true"
+            className="animate-glow pointer-events-none absolute -top-32 left-1/2 h-[420px] w-[720px] -translate-x-1/2 rounded-full bg-gradient-to-tr from-[#0071e3]/20 via-emerald-400/15 to-indigo-500/20 blur-3xl"
+          />
 
-              <div className="mt-6 space-y-2.5">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#86868b]">
-                  Quick-Test Demo Roles
-                </p>
-                {DEMO_ACCOUNTS.map((acct) => (
-                  <button
-                    key={acct.role}
-                    type="button"
-                    disabled={authBusy}
-                    onClick={() => signIn(acct.email, acct.pass)}
-                    className="w-full rounded-2xl border border-white/10 bg-white/[0.06] p-3 text-left transition-colors hover:bg-white/[0.12]"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-white">
-                        Sign in as {acct.role}
-                      </span>
-                      <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
-                        1-click
-                      </span>
-                    </div>
-                    <p className="mt-1 text-[11px] text-[#a1a1a6]">
-                      {acct.desc}
-                    </p>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="p-8 md:col-span-3">
-              <h2 className="text-xl font-semibold text-[#1d1d1f]">
-                Workspace Sign In
-              </h2>
-              <p className="mt-1 text-sm text-[#6e6e73]">
-                Use any demo role on the left or sign in with credentials below.
-              </p>
-
-              <form onSubmit={handleLoginSubmit} className="mt-6 space-y-4">
-                <div>
-                  <label className="block text-xs font-semibold text-[#424245]">
-                    Email Address
-                  </label>
-                  <input
-                    type="email"
-                    required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    className="mt-1.5 w-full rounded-2xl border border-black/[0.1] bg-[#f5f5f7] px-4 py-3 text-sm focus:border-[#0071e3] focus:bg-white focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#424245]">
-                    Password
-                  </label>
-                  <input
-                    type="password"
-                    required
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className="mt-1.5 w-full rounded-2xl border border-black/[0.1] bg-[#f5f5f7] px-4 py-3 text-sm focus:border-[#0071e3] focus:bg-white focus:outline-none"
-                  />
-                </div>
-
-                {authError && (
-                  <div className="flex items-center gap-2 rounded-2xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700">
-                    <AlertTriangle className="h-4 w-4 shrink-0" />
-                    {authError}
-                  </div>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={authBusy}
-                  className="w-full rounded-full bg-[#0071e3] px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#0077ed] disabled:opacity-60"
-                >
-                  {authBusy ? "Authenticating..." : "Sign In Securely"}
-                </button>
-              </form>
-            </div>
+          <div className="absolute right-5 top-5 z-20">
+            <ThemeToggle dark={dark} onToggle={toggleTheme} />
           </div>
+
+          <motion.div
+            initial={{ opacity: 0, y: 24, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ duration: 0.55, ease: APPLE_EASE }}
+            className="relative z-10 w-full max-w-4xl overflow-hidden rounded-[30px] border border-black/[0.08] bg-white shadow-[0_24px_60px_-20px_rgba(0,0,0,0.16)] transition-colors duration-300 dark:border-white/[0.1] dark:bg-[#141720]"
+          >
+            <div className="grid md:grid-cols-5">
+              <div className="relative overflow-hidden bg-[#1d1d1f] p-8 text-white md:col-span-2 dark:bg-[#0f1118]">
+                <div className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/10 px-3 py-1 text-xs font-medium text-emerald-300">
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  RBAC + Audit Trail
+                </div>
+                <h1 className="mt-5 text-2xl font-semibold tracking-tight">
+                  SentinelGate
+                </h1>
+                <p className="mt-2 text-sm leading-relaxed text-[#a1a1a6]">
+                  Multi-tenant SaaS client portal with server-side RBAC, scrypt
+                  password hashing, signed HttpOnly sessions, and live security
+                  audit logs.
+                </p>
+
+                <div className="mt-6 space-y-2.5">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#86868b]">
+                    Quick-Test Demo Roles
+                  </p>
+                  {DEMO_ACCOUNTS.map((acct, idx) => (
+                    <motion.button
+                      key={acct.role}
+                      type="button"
+                      disabled={authBusy}
+                      initial={{ opacity: 0, x: -12 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      transition={{
+                        delay: 0.12 + idx * 0.07,
+                        duration: 0.45,
+                        ease: APPLE_EASE,
+                      }}
+                      whileHover={{ x: 4, scale: 1.01 }}
+                      whileTap={{ scale: 0.98 }}
+                      onClick={() => signIn(acct.email, acct.pass)}
+                      className="w-full rounded-2xl border border-white/10 bg-white/[0.06] p-3 text-left transition-colors hover:bg-white/[0.13]"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold text-white">
+                          Sign in as {acct.role}
+                        </span>
+                        <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
+                          1-click
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[11px] text-[#a1a1a6]">
+                        {acct.desc}
+                      </p>
+                    </motion.button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="p-8 md:col-span-3">
+                <h2 className="text-xl font-semibold text-[#1d1d1f] dark:text-white">
+                  Workspace Sign In
+                </h2>
+                <p className="mt-1 text-sm text-[#6e6e73] dark:text-[#a1a1a6]">
+                  Use any demo role on the left or sign in with credentials
+                  below.
+                </p>
+
+                <form onSubmit={handleLoginSubmit} className="mt-6 space-y-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-[#424245] dark:text-[#d1d1d6]">
+                      Email Address
+                    </label>
+                    <input
+                      type="email"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      className="mt-1.5 w-full rounded-2xl border border-black/[0.1] bg-[#f5f5f7] px-4 py-3 text-sm text-[#1d1d1f] transition-colors focus:border-[#0071e3] focus:bg-white focus:outline-none dark:border-white/[0.12] dark:bg-[#1c202c] dark:text-white dark:focus:bg-[#222736]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#424245] dark:text-[#d1d1d6]">
+                      Password
+                    </label>
+                    <input
+                      type="password"
+                      required
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      className="mt-1.5 w-full rounded-2xl border border-black/[0.1] bg-[#f5f5f7] px-4 py-3 text-sm text-[#1d1d1f] transition-colors focus:border-[#0071e3] focus:bg-white focus:outline-none dark:border-white/[0.12] dark:bg-[#1c202c] dark:text-white dark:focus:bg-[#222736]"
+                    />
+                  </div>
+
+                  <AnimatePresence>
+                    {authError && (
+                      <motion.div
+                        initial={{ opacity: 0, y: -6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -6 }}
+                        className="flex items-center gap-2 rounded-2xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300"
+                      >
+                        <AlertTriangle className="h-4 w-4 shrink-0" />
+                        {authError}
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+
+                  <motion.button
+                    whileHover={{ scale: 1.01 }}
+                    whileTap={{ scale: 0.98 }}
+                    type="submit"
+                    disabled={authBusy}
+                    className="w-full rounded-full bg-[#0071e3] px-5 py-3 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#0077ed] disabled:opacity-60"
+                  >
+                    {authBusy ? "Authenticating..." : "Sign In Securely"}
+                  </motion.button>
+                </form>
+              </div>
+            </div>
+          </motion.div>
         </div>
-      </div>
+      </MotionConfig>
     );
   }
 
@@ -383,405 +493,535 @@ export function PortalApp() {
   const highAlerts = logs.filter((l) => l.severity === "HIGH").length;
   const openInvoices = invoices.filter((i) => i.status !== "PAID").length;
 
+  const kpis = [
+    {
+      label: "Active Portfolio Value",
+      value: `$${totalBudget.toLocaleString()}`,
+      sub: `${projects.length} tracked engagements`,
+      tone: "text-[#1d1d1f] dark:text-white",
+      subTone: "text-emerald-600 dark:text-emerald-400",
+    },
+    {
+      label: "Open Invoices",
+      value: String(openInvoices),
+      sub: `${invoices.length} total invoices`,
+      tone: "text-[#1d1d1f] dark:text-white",
+      subTone: "text-[#6e6e73] dark:text-[#a1a1a6]",
+    },
+    {
+      label: "Current RBAC Role",
+      value: user.role,
+      sub: "Server-enforced permissions",
+      tone: "font-mono text-[#0071e3] dark:text-[#409cff]",
+      subTone: "text-[#6e6e73] dark:text-[#a1a1a6]",
+    },
+    {
+      label: "High-Severity Security Events",
+      value: String(highAlerts),
+      sub: `${logs.length} total audit entries`,
+      tone: "text-red-600 dark:text-red-400",
+      subTone: "text-[#6e6e73] dark:text-[#a1a1a6]",
+    },
+  ];
+
   return (
-    <div className="min-h-screen bg-[#f5f5f7]">
-      {/* Header */}
-      <header className="sticky top-0 z-40 border-b border-black/[0.07] bg-white/80 backdrop-blur-xl">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3.5 sm:px-6">
-          <div className="flex items-center gap-3">
-            <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#1d1d1f] text-white">
-              <ShieldCheck className="h-4 w-4 text-emerald-400" />
-            </span>
-            <div>
-              <span className="block text-sm font-semibold text-[#1d1d1f]">
-                SentinelGate
-              </span>
-              <span className="block text-[11px] text-[#6e6e73]">
-                {user.workspace}
-              </span>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <div className="hidden text-right sm:block">
-              <span className="block text-xs font-semibold text-[#1d1d1f]">
-                {user.name}
-              </span>
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-700">
-                <Lock className="h-2.5 w-2.5" />
-                {user.role}
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="inline-flex items-center gap-1.5 rounded-full border border-black/[0.1] bg-white px-3.5 py-2 text-xs font-semibold text-[#1d1d1f] hover:bg-[#f5f5f7]"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              Switch Role
-            </button>
-          </div>
-        </div>
-      </header>
-
-      <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
-        {/* Feedback banner */}
-        {banner && (
-          <div
-            className={`mb-6 flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-sm font-medium ${
-              banner.type === "error"
-                ? "border-red-200 bg-red-50 text-red-800"
-                : "border-emerald-200 bg-emerald-50 text-emerald-800"
-            }`}
-          >
-            <div className="flex items-center gap-2">
-              {banner.type === "error" ? (
-                <AlertTriangle className="h-4 w-4 shrink-0" />
-              ) : (
-                <CheckCircle2 className="h-4 w-4 shrink-0" />
-              )}
-              <span>{banner.text}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setBanner(null)}
-              className="text-xs underline opacity-75 hover:opacity-100"
-            >
-              Dismiss
-            </button>
-          </div>
-        )}
-
-        {/* KPI cards */}
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-3xl border border-black/[0.06] bg-white p-5 shadow-sm">
-            <span className="text-xs font-medium text-[#6e6e73]">
-              Active Portfolio Value
-            </span>
-            <p className="mt-2 text-2xl font-semibold text-[#1d1d1f]">
-              ${totalBudget.toLocaleString()}
-            </p>
-            <span className="text-xs text-emerald-700">
-              {projects.length} tracked engagements
-            </span>
-          </div>
-          <div className="rounded-3xl border border-black/[0.06] bg-white p-5 shadow-sm">
-            <span className="text-xs font-medium text-[#6e6e73]">
-              Open Invoices
-            </span>
-            <p className="mt-2 text-2xl font-semibold text-[#1d1d1f]">
-              {openInvoices}
-            </p>
-            <span className="text-xs text-[#6e6e73]">
-              {invoices.length} total invoices
-            </span>
-          </div>
-          <div className="rounded-3xl border border-black/[0.06] bg-white p-5 shadow-sm">
-            <span className="text-xs font-medium text-[#6e6e73]">
-              Current RBAC Role
-            </span>
-            <p className="mt-2 font-mono text-2xl font-semibold text-[#0071e3]">
-              {user.role}
-            </p>
-            <span className="text-xs text-[#6e6e73]">
-              Server-enforced permissions
-            </span>
-          </div>
-          <div className="rounded-3xl border border-black/[0.06] bg-white p-5 shadow-sm">
-            <span className="text-xs font-medium text-[#6e6e73]">
-              High-Severity Security Events
-            </span>
-            <p className="mt-2 text-2xl font-semibold text-red-600">
-              {highAlerts}
-            </p>
-            <span className="text-xs text-[#6e6e73]">
-              {logs.length} total audit entries
-            </span>
-          </div>
-        </div>
-
-        {/* Navigation tabs */}
-        <div className="mt-8 flex flex-wrap items-center justify-between gap-3">
-          <div className="inline-flex rounded-full bg-[#e8e8ed] p-1">
-            {[
-              { id: "projects", label: "Projects", icon: FolderKanban },
-              { id: "invoices", label: "Invoices", icon: Receipt },
-              { id: "team", label: "Team & RBAC", icon: Users },
-              { id: "audit", label: "Security Audit Trail", icon: Activity },
-            ].map((item) => {
-              const Icon = item.icon;
-              const active = tab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setTab(item.id as typeof tab)}
-                  className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition-all ${
-                    active
-                      ? "bg-white text-[#1d1d1f] shadow-sm"
-                      : "text-[#6e6e73] hover:text-[#1d1d1f]"
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  {item.label}
-                </button>
-              );
-            })}
-          </div>
-
-          <button
-            type="button"
-            onClick={loadWorkspace}
-            className="inline-flex items-center gap-1.5 rounded-full border border-black/[0.08] bg-white px-3.5 py-2 text-xs font-medium text-[#424245] hover:bg-[#fbfbfd]"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-            Refresh
-          </button>
-        </div>
-
-        {/* Projects Tab */}
-        {tab === "projects" && (
-          <div className="mt-6 grid gap-6 lg:grid-cols-3">
-            <div className="rounded-3xl border border-black/[0.06] bg-white p-6 shadow-sm lg:col-span-2">
-              <h2 className="text-base font-semibold text-[#1d1d1f]">
-                Client Projects
-              </h2>
-              <div className="mt-4 space-y-3">
-                {projects.map((p) => (
-                  <div
-                    key={p.id}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-black/[0.06] bg-[#fafafb] p-4"
-                  >
-                    <div>
-                      <p className="text-sm font-semibold text-[#1d1d1f]">
-                        {p.name}
-                      </p>
-                      <p className="text-xs text-[#6e6e73]">
-                        {p.client_name} · ${p.budget_usd.toLocaleString()}
-                      </p>
-                    </div>
-                    <select
-                      aria-label={`Status for ${p.name}`}
-                      value={p.status}
-                      onChange={(e) =>
-                        handleProjectStatus(
-                          p.id,
-                          e.target.value as Project["status"]
-                        )
-                      }
-                      className="rounded-full border border-black/[0.1] bg-white px-3 py-1.5 text-xs font-semibold text-[#1d1d1f]"
-                    >
-                      <option value="ACTIVE">ACTIVE</option>
-                      <option value="IN_REVIEW">IN_REVIEW</option>
-                      <option value="COMPLETED">COMPLETED</option>
-                      <option value="ON_HOLD">ON_HOLD</option>
-                    </select>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="rounded-3xl border border-black/[0.06] bg-white p-6 shadow-sm">
-              <div className="flex items-center gap-2">
-                <Plus className="h-4 w-4 text-[#0071e3]" />
-                <h2 className="text-base font-semibold text-[#1d1d1f]">
-                  New Project
-                </h2>
-              </div>
-              <p className="mt-1 text-xs text-[#6e6e73]">
-                Requires ADMIN or MANAGER role. Try as MEMBER to test live RBAC
-                blocking.
-              </p>
-              <form onSubmit={handleCreateProject} className="mt-4 space-y-3">
-                <input
-                  required
-                  placeholder="Project name"
-                  value={newName}
-                  onChange={(e) => setNewName(e.target.value)}
-                  className="w-full rounded-2xl border border-black/[0.1] bg-[#f5f5f7] px-3.5 py-2.5 text-sm"
-                />
-                <input
-                  required
-                  placeholder="Client company"
-                  value={newClient}
-                  onChange={(e) => setNewClient(e.target.value)}
-                  className="w-full rounded-2xl border border-black/[0.1] bg-[#f5f5f7] px-3.5 py-2.5 text-sm"
-                />
-                <input
-                  required
-                  type="number"
-                  min={100}
-                  placeholder="Budget (USD)"
-                  value={newBudget}
-                  onChange={(e) => setNewBudget(e.target.value)}
-                  className="w-full rounded-2xl border border-black/[0.1] bg-[#f5f5f7] px-3.5 py-2.5 text-sm"
-                />
-                <button
-                  type="submit"
-                  className="w-full rounded-full bg-[#0071e3] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#0077ed]"
-                >
-                  Create Project
-                </button>
-              </form>
-            </div>
-          </div>
-        )}
-
-        {/* Invoices Tab */}
-        {tab === "invoices" && (
-          <div className="mt-6 rounded-3xl border border-black/[0.06] bg-white p-6 shadow-sm">
-            <h2 className="text-base font-semibold text-[#1d1d1f]">
-              Client Invoices
-            </h2>
-            <div className="mt-4 space-y-3">
-              {invoices.map((inv) => (
-                <div
-                  key={inv.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-black/[0.06] bg-[#fafafb] p-4"
-                >
-                  <div>
-                    <p className="font-mono text-sm font-semibold text-[#1d1d1f]">
-                      {inv.invoice_number} · ${inv.amount_usd.toLocaleString()}
-                    </p>
-                    <p className="text-xs text-[#6e6e73]">
-                      {inv.client_name} · Due {inv.due_date}
-                    </p>
-                  </div>
-                  <select
-                    aria-label={`Invoice status for ${inv.invoice_number}`}
-                    value={inv.status}
-                    onChange={(e) =>
-                      handleInvoiceStatus(
-                        inv.id,
-                        e.target.value as Invoice["status"]
-                      )
-                    }
-                    className="rounded-full border border-black/[0.1] bg-white px-3 py-1.5 text-xs font-semibold text-[#1d1d1f]"
-                  >
-                    <option value="PAID">PAID</option>
-                    <option value="PENDING">PENDING</option>
-                    <option value="OVERDUE">OVERDUE</option>
-                  </select>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* Team Tab */}
-        {tab === "team" && (
-          <div className="mt-6 rounded-3xl border border-black/[0.06] bg-white p-6 shadow-sm">
-            <h2 className="text-base font-semibold text-[#1d1d1f]">
-              Workspace Team &amp; RBAC Policies
-            </h2>
-            <p className="mt-1 text-xs text-[#6e6e73]">
-              Only ADMIN users may modify team roles. MANAGER or MEMBER attempts
-              return HTTP 403 and log a HIGH-severity security alert.
-            </p>
-            <div className="mt-4 space-y-3">
-              {members.map((m) => (
-                <div
-                  key={m.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-black/[0.06] bg-[#fafafb] p-4"
-                >
-                  <div>
-                    <p className="text-sm font-semibold text-[#1d1d1f]">
-                      {m.name}
-                    </p>
-                    <p className="font-mono text-xs text-[#6e6e73]">
-                      {m.email}
-                    </p>
-                  </div>
-                  <select
-                    aria-label={`Role for ${m.email}`}
-                    value={m.role}
-                    onChange={(e) =>
-                      handleRoleChange(m.id, e.target.value as Role)
-                    }
-                    className="rounded-full border border-black/[0.1] bg-white px-3 py-1.5 font-mono text-xs font-semibold text-[#1d1d1f]"
-                  >
-                    <option value="ADMIN">ADMIN</option>
-                    <option value="MANAGER">MANAGER</option>
-                    <option value="MEMBER">MEMBER</option>
-                  </select>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* Security Audit Trail Tab */}
-        {tab === "audit" && (
-          <div className="mt-6 rounded-3xl border border-black/[0.06] bg-white p-6 shadow-sm">
-            <div className="flex flex-wrap items-center justify-between gap-3">
+    <MotionConfig reducedMotion="user">
+      <div className="min-h-screen bg-[#f5f5f7] text-[#1d1d1f] transition-colors duration-300 dark:bg-[#0b0d12] dark:text-white">
+        {/* Frosted Glass Header */}
+        <header className="sticky top-0 z-40 border-b border-black/[0.07] bg-white/75 backdrop-blur-2xl transition-colors duration-300 dark:border-white/[0.08] dark:bg-[#11141d]/80">
+          <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3.5 sm:px-6">
+            <div className="flex items-center gap-3">
+              <motion.span
+                whileHover={{ rotate: 8, scale: 1.06 }}
+                transition={{ type: "spring", stiffness: 360, damping: 20 }}
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-[#1d1d1f] text-white shadow-sm dark:bg-white/10"
+              >
+                <ShieldCheck className="h-4 w-4 text-emerald-400" />
+              </motion.span>
               <div>
-                <h2 className="text-base font-semibold text-[#1d1d1f]">
-                  Immutable Security Audit Trail
-                </h2>
-                <p className="text-xs text-[#6e6e73]">
-                  Every authentication event, mutation, and RBAC denial is
-                  logged server-side.
-                </p>
+                <span className="block text-sm font-semibold text-[#1d1d1f] dark:text-white">
+                  SentinelGate
+                </span>
+                <span className="block text-[11px] text-[#6e6e73] dark:text-[#a1a1a6]">
+                  {user.workspace}
+                </span>
               </div>
-              <div className="inline-flex rounded-full bg-[#e8e8ed] p-1">
-                {(["ALL", "INFO", "WARN", "HIGH"] as const).map((sev) => (
+            </div>
+
+            <div className="flex items-center gap-2.5 sm:gap-3">
+              <div className="hidden text-right sm:block">
+                <span className="block text-xs font-semibold text-[#1d1d1f] dark:text-white">
+                  {user.name}
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300">
+                  <Lock className="h-2.5 w-2.5" />
+                  {user.role}
+                </span>
+              </div>
+
+              <ThemeToggle dark={dark} onToggle={toggleTheme} />
+
+              <motion.button
+                whileHover={{ scale: 1.03 }}
+                whileTap={{ scale: 0.96 }}
+                type="button"
+                onClick={handleLogout}
+                className="inline-flex items-center gap-1.5 rounded-full border border-black/[0.1] bg-white px-3.5 py-2 text-xs font-semibold text-[#1d1d1f] transition-colors hover:bg-[#f5f5f7] dark:border-white/[0.12] dark:bg-white/[0.08] dark:text-white dark:hover:bg-white/[0.14]"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                Switch Role
+              </motion.button>
+            </div>
+          </div>
+        </header>
+
+        <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
+          {/* Animated Feedback Banner */}
+          <AnimatePresence>
+            {banner && (
+              <motion.div
+                key={banner.text}
+                initial={{ opacity: 0, y: -12, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -10, scale: 0.98 }}
+                transition={{ duration: 0.28, ease: APPLE_EASE }}
+                className={`mb-6 flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-sm font-medium shadow-sm ${
+                  banner.type === "error"
+                    ? "border-red-200 bg-red-50 text-red-800 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300"
+                    : "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300"
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  {banner.type === "error" ? (
+                    <AlertTriangle className="h-4 w-4 shrink-0" />
+                  ) : (
+                    <CheckCircle2 className="h-4 w-4 shrink-0" />
+                  )}
+                  <span>{banner.text}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setBanner(null)}
+                  className="text-xs underline opacity-75 hover:opacity-100"
+                >
+                  Dismiss
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Animated KPI Bento Cards */}
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {kpis.map((kpi, idx) => (
+              <motion.div
+                key={kpi.label}
+                initial={{ opacity: 0, y: 18 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{
+                  delay: idx * 0.06,
+                  duration: 0.45,
+                  ease: APPLE_EASE,
+                }}
+                whileHover={{
+                  y: -4,
+                  transition: { type: "spring", stiffness: 360, damping: 24 },
+                }}
+                className="rounded-3xl border border-black/[0.06] bg-white p-5 shadow-[0_2px_12px_-4px_rgba(0,0,0,0.06)] transition-colors duration-300 dark:border-white/[0.08] dark:bg-[#141720]"
+              >
+                <span className="text-xs font-medium text-[#6e6e73] dark:text-[#a1a1a6]">
+                  {kpi.label}
+                </span>
+                <p className={`mt-2 text-2xl font-semibold ${kpi.tone}`}>
+                  {kpi.value}
+                </p>
+                <span className={`text-xs ${kpi.subTone}`}>{kpi.sub}</span>
+              </motion.div>
+            ))}
+          </div>
+
+          {/* Native iOS Sliding Segmented Navigation */}
+          <div className="mt-8 flex flex-wrap items-center justify-between gap-3">
+            <div className="relative inline-flex flex-wrap rounded-full bg-[#e8e8ed] p-1 dark:bg-[#1a1e2a]">
+              {[
+                { id: "projects", label: "Projects", icon: FolderKanban },
+                { id: "invoices", label: "Invoices", icon: Receipt },
+                { id: "team", label: "Team & RBAC", icon: Users },
+                { id: "audit", label: "Security Audit Trail", icon: Activity },
+              ].map((item) => {
+                const Icon = item.icon;
+                const active = tab === item.id;
+                return (
                   <button
-                    key={sev}
+                    key={item.id}
                     type="button"
-                    onClick={() => setSeverityFilter(sev)}
-                    className={`rounded-full px-3 py-1 font-mono text-[11px] font-semibold ${
-                      severityFilter === sev
-                        ? "bg-white text-[#1d1d1f] shadow-sm"
-                        : "text-[#6e6e73]"
+                    onClick={() => setTab(item.id as typeof tab)}
+                    className={`relative z-10 inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition-colors ${
+                      active
+                        ? "text-[#1d1d1f] dark:text-white"
+                        : "text-[#6e6e73] hover:text-[#1d1d1f] dark:text-[#a1a1a6] dark:hover:text-white"
                     }`}
                   >
-                    {sev}
+                    {active && (
+                      <motion.span
+                        layoutId="sg-active-tab"
+                        transition={{
+                          type: "spring",
+                          stiffness: 420,
+                          damping: 32,
+                        }}
+                        className="absolute inset-0 -z-10 rounded-full bg-white shadow-sm dark:bg-[#2a3042]"
+                      />
+                    )}
+                    <Icon className="h-3.5 w-3.5" />
+                    {item.label}
                   </button>
-                ))}
-              </div>
+                );
+              })}
             </div>
 
-            <div className="mt-5 space-y-2.5">
-              {logs.map((log) => (
-                <div
-                  key={log.id}
-                  className="rounded-2xl border border-black/[0.06] bg-[#fafafb] p-4"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 font-mono text-[10px] font-bold ${
-                          log.severity === "HIGH"
-                            ? "bg-red-100 text-red-700"
-                            : log.severity === "WARN"
-                            ? "bg-amber-100 text-amber-800"
-                            : "bg-emerald-100 text-emerald-700"
-                        }`}
-                      >
-                        {log.severity}
-                      </span>
-                      <span className="font-mono text-xs font-semibold text-[#1d1d1f]">
-                        {log.action}
-                      </span>
-                      <span className="font-mono text-[11px] text-[#6e6e73]">
-                        ({log.resource})
-                      </span>
-                    </div>
-                    <span className="font-mono text-[11px] text-[#86868b]">
-                      {new Date(log.created_at).toLocaleString()}
-                    </span>
-                  </div>
-                  <p className="mt-1.5 text-xs text-[#424245]">{log.details}</p>
-                  <p className="mt-1 font-mono text-[11px] text-[#86868b]">
-                    Actor: {log.actor_email} [{log.actor_role}] · IP:{" "}
-                    {log.ip_address}
-                  </p>
-                </div>
-              ))}
-            </div>
+            <motion.button
+              whileHover={{ scale: 1.03 }}
+              whileTap={{ scale: 0.95 }}
+              type="button"
+              onClick={loadWorkspace}
+              className="inline-flex items-center gap-1.5 rounded-full border border-black/[0.08] bg-white px-3.5 py-2 text-xs font-medium text-[#424245] shadow-sm transition-colors hover:bg-[#fbfbfd] dark:border-white/[0.1] dark:bg-[#141720] dark:text-[#d1d1d6] dark:hover:bg-[#1c202c]"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${refreshing ? "animate-spin text-[#0071e3]" : ""}`}
+              />
+              Refresh
+            </motion.button>
           </div>
-        )}
-      </main>
-    </div>
+
+          {/* Animated Tab Panels */}
+          <AnimatePresence mode="wait">
+            {tab === "projects" && (
+              <motion.div
+                key="tab-projects"
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -10 }}
+                transition={{ duration: 0.28, ease: APPLE_EASE }}
+                className="mt-6 grid gap-6 lg:grid-cols-3"
+              >
+                <div className="rounded-3xl border border-black/[0.06] bg-white p-6 shadow-sm transition-colors duration-300 dark:border-white/[0.08] dark:bg-[#141720] lg:col-span-2">
+                  <h2 className="text-base font-semibold text-[#1d1d1f] dark:text-white">
+                    Client Projects
+                  </h2>
+                  <div className="mt-4 space-y-3">
+                    {projects.map((p, idx) => (
+                      <motion.div
+                        key={p.id}
+                        layout
+                        initial={{ opacity: 0, y: 10 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{
+                          delay: idx * 0.04,
+                          duration: 0.35,
+                          ease: APPLE_EASE,
+                        }}
+                        whileHover={{ x: 3 }}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-black/[0.06] bg-[#fafafb] p-4 transition-colors dark:border-white/[0.07] dark:bg-[#1b1f2b]"
+                      >
+                        <div>
+                          <p className="text-sm font-semibold text-[#1d1d1f] dark:text-white">
+                            {p.name}
+                          </p>
+                          <p className="text-xs text-[#6e6e73] dark:text-[#a1a1a6]">
+                            {p.client_name} · ${p.budget_usd.toLocaleString()}
+                          </p>
+                        </div>
+                        <select
+                          aria-label={`Status for ${p.name}`}
+                          value={p.status}
+                          onChange={(e) =>
+                            handleProjectStatus(
+                              p.id,
+                              e.target.value as Project["status"]
+                            )
+                          }
+                          className="rounded-full border border-black/[0.1] bg-white px-3 py-1.5 text-xs font-semibold text-[#1d1d1f] dark:border-white/[0.12] dark:bg-[#141720] dark:text-white"
+                        >
+                          <option value="ACTIVE">ACTIVE</option>
+                          <option value="IN_REVIEW">IN_REVIEW</option>
+                          <option value="COMPLETED">COMPLETED</option>
+                          <option value="ON_HOLD">ON_HOLD</option>
+                        </select>
+                      </motion.div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="rounded-3xl border border-black/[0.06] bg-white p-6 shadow-sm transition-colors duration-300 dark:border-white/[0.08] dark:bg-[#141720]">
+                  <div className="flex items-center gap-2">
+                    <Plus className="h-4 w-4 text-[#0071e3]" />
+                    <h2 className="text-base font-semibold text-[#1d1d1f] dark:text-white">
+                      New Project
+                    </h2>
+                  </div>
+                  <p className="mt-1 text-xs text-[#6e6e73] dark:text-[#a1a1a6]">
+                    Requires ADMIN or MANAGER role. Try as MEMBER to test live
+                    RBAC blocking.
+                  </p>
+                  <form
+                    onSubmit={handleCreateProject}
+                    className="mt-4 space-y-3"
+                  >
+                    <input
+                      required
+                      placeholder="Project name"
+                      value={newName}
+                      onChange={(e) => setNewName(e.target.value)}
+                      className="w-full rounded-2xl border border-black/[0.1] bg-[#f5f5f7] px-3.5 py-2.5 text-sm text-[#1d1d1f] focus:border-[#0071e3] focus:bg-white focus:outline-none dark:border-white/[0.12] dark:bg-[#1c202c] dark:text-white dark:placeholder:text-[#86868b]"
+                    />
+                    <input
+                      required
+                      placeholder="Client company"
+                      value={newClient}
+                      onChange={(e) => setNewClient(e.target.value)}
+                      className="w-full rounded-2xl border border-black/[0.1] bg-[#f5f5f7] px-3.5 py-2.5 text-sm text-[#1d1d1f] focus:border-[#0071e3] focus:bg-white focus:outline-none dark:border-white/[0.12] dark:bg-[#1c202c] dark:text-white dark:placeholder:text-[#86868b]"
+                    />
+                    <input
+                      required
+                      type="number"
+                      min={100}
+                      placeholder="Budget (USD)"
+                      value={newBudget}
+                      onChange={(e) => setNewBudget(e.target.value)}
+                      className="w-full rounded-2xl border border-black/[0.1] bg-[#f5f5f7] px-3.5 py-2.5 text-sm text-[#1d1d1f] focus:border-[#0071e3] focus:bg-white focus:outline-none dark:border-white/[0.12] dark:bg-[#1c202c] dark:text-white"
+                    />
+                    <motion.button
+                      whileHover={{ scale: 1.01 }}
+                      whileTap={{ scale: 0.97 }}
+                      type="submit"
+                      className="w-full rounded-full bg-[#0071e3] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#0077ed]"
+                    >
+                      Create Project
+                    </motion.button>
+                  </form>
+                </div>
+              </motion.div>
+            )}
+
+            {tab === "invoices" && (
+              <motion.div
+                key="tab-invoices"
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -10 }}
+                transition={{ duration: 0.28, ease: APPLE_EASE }}
+                className="mt-6 rounded-3xl border border-black/[0.06] bg-white p-6 shadow-sm transition-colors duration-300 dark:border-white/[0.08] dark:bg-[#141720]"
+              >
+                <h2 className="text-base font-semibold text-[#1d1d1f] dark:text-white">
+                  Client Invoices
+                </h2>
+                <div className="mt-4 space-y-3">
+                  {invoices.map((inv, idx) => (
+                    <motion.div
+                      key={inv.id}
+                      layout
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{
+                        delay: idx * 0.04,
+                        duration: 0.35,
+                        ease: APPLE_EASE,
+                      }}
+                      whileHover={{ x: 3 }}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-black/[0.06] bg-[#fafafb] p-4 dark:border-white/[0.07] dark:bg-[#1b1f2b]"
+                    >
+                      <div>
+                        <p className="font-mono text-sm font-semibold text-[#1d1d1f] dark:text-white">
+                          {inv.invoice_number} · $
+                          {inv.amount_usd.toLocaleString()}
+                        </p>
+                        <p className="text-xs text-[#6e6e73] dark:text-[#a1a1a6]">
+                          {inv.client_name} · Due {inv.due_date}
+                        </p>
+                      </div>
+                      <select
+                        aria-label={`Invoice status for ${inv.invoice_number}`}
+                        value={inv.status}
+                        onChange={(e) =>
+                          handleInvoiceStatus(
+                            inv.id,
+                            e.target.value as Invoice["status"]
+                          )
+                        }
+                        className="rounded-full border border-black/[0.1] bg-white px-3 py-1.5 text-xs font-semibold text-[#1d1d1f] dark:border-white/[0.12] dark:bg-[#141720] dark:text-white"
+                      >
+                        <option value="PAID">PAID</option>
+                        <option value="PENDING">PENDING</option>
+                        <option value="OVERDUE">OVERDUE</option>
+                      </select>
+                    </motion.div>
+                  ))}
+                </div>
+              </motion.div>
+            )}
+
+            {tab === "team" && (
+              <motion.div
+                key="tab-team"
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -10 }}
+                transition={{ duration: 0.28, ease: APPLE_EASE }}
+                className="mt-6 rounded-3xl border border-black/[0.06] bg-white p-6 shadow-sm transition-colors duration-300 dark:border-white/[0.08] dark:bg-[#141720]"
+              >
+                <h2 className="text-base font-semibold text-[#1d1d1f] dark:text-white">
+                  Workspace Team &amp; RBAC Policies
+                </h2>
+                <p className="mt-1 text-xs text-[#6e6e73] dark:text-[#a1a1a6]">
+                  Only ADMIN users may modify team roles. MANAGER or MEMBER
+                  attempts return HTTP 403 and log a HIGH-severity security
+                  alert.
+                </p>
+                <div className="mt-4 space-y-3">
+                  {members.map((m, idx) => (
+                    <motion.div
+                      key={m.id}
+                      layout
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{
+                        delay: idx * 0.04,
+                        duration: 0.35,
+                        ease: APPLE_EASE,
+                      }}
+                      whileHover={{ x: 3 }}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-black/[0.06] bg-[#fafafb] p-4 dark:border-white/[0.07] dark:bg-[#1b1f2b]"
+                    >
+                      <div>
+                        <p className="text-sm font-semibold text-[#1d1d1f] dark:text-white">
+                          {m.name}
+                        </p>
+                        <p className="font-mono text-xs text-[#6e6e73] dark:text-[#a1a1a6]">
+                          {m.email}
+                        </p>
+                      </div>
+                      <select
+                        aria-label={`Role for ${m.email}`}
+                        value={m.role}
+                        onChange={(e) =>
+                          handleRoleChange(m.id, e.target.value as Role)
+                        }
+                        className="rounded-full border border-black/[0.1] bg-white px-3 py-1.5 font-mono text-xs font-semibold text-[#1d1d1f] dark:border-white/[0.12] dark:bg-[#141720] dark:text-white"
+                      >
+                        <option value="ADMIN">ADMIN</option>
+                        <option value="MANAGER">MANAGER</option>
+                        <option value="MEMBER">MEMBER</option>
+                      </select>
+                    </motion.div>
+                  ))}
+                </div>
+              </motion.div>
+            )}
+
+            {tab === "audit" && (
+              <motion.div
+                key="tab-audit"
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -10 }}
+                transition={{ duration: 0.28, ease: APPLE_EASE }}
+                className="mt-6 rounded-3xl border border-black/[0.06] bg-white p-6 shadow-sm transition-colors duration-300 dark:border-white/[0.08] dark:bg-[#141720]"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-base font-semibold text-[#1d1d1f] dark:text-white">
+                      Immutable Security Audit Trail
+                    </h2>
+                    <p className="text-xs text-[#6e6e73] dark:text-[#a1a1a6]">
+                      Every authentication event, mutation, and RBAC denial is
+                      logged server-side.
+                    </p>
+                  </div>
+                  <div className="relative inline-flex rounded-full bg-[#e8e8ed] p-1 dark:bg-[#1a1e2a]">
+                    {(["ALL", "INFO", "WARN", "HIGH"] as const).map((sev) => {
+                      const active = severityFilter === sev;
+                      return (
+                        <button
+                          key={sev}
+                          type="button"
+                          onClick={() => setSeverityFilter(sev)}
+                          className={`relative z-10 rounded-full px-3 py-1 font-mono text-[11px] font-semibold transition-colors ${
+                            active
+                              ? "text-[#1d1d1f] dark:text-white"
+                              : "text-[#6e6e73] dark:text-[#a1a1a6]"
+                          }`}
+                        >
+                          {active && (
+                            <motion.span
+                              layoutId="sg-severity-pill"
+                              transition={{
+                                type: "spring",
+                                stiffness: 420,
+                                damping: 30,
+                              }}
+                              className="absolute inset-0 -z-10 rounded-full bg-white shadow-sm dark:bg-[#2a3042]"
+                            />
+                          )}
+                          {sev}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="mt-5 space-y-2.5">
+                  {logs.map((log, idx) => (
+                    <motion.div
+                      key={log.id}
+                      layout
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{
+                        delay: Math.min(idx * 0.03, 0.25),
+                        duration: 0.3,
+                        ease: APPLE_EASE,
+                      }}
+                      className="rounded-2xl border border-black/[0.06] bg-[#fafafb] p-4 dark:border-white/[0.07] dark:bg-[#1b1f2b]"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 font-mono text-[10px] font-bold ${
+                              log.severity === "HIGH"
+                                ? "bg-red-100 text-red-700 dark:bg-red-500/20 dark:text-red-300"
+                                : log.severity === "WARN"
+                                ? "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300"
+                                : "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300"
+                            }`}
+                          >
+                            {log.severity}
+                          </span>
+                          <span className="font-mono text-xs font-semibold text-[#1d1d1f] dark:text-white">
+                            {log.action}
+                          </span>
+                          <span className="font-mono text-[11px] text-[#6e6e73] dark:text-[#a1a1a6]">
+                            ({log.resource})
+                          </span>
+                        </div>
+                        <span className="font-mono text-[11px] text-[#86868b]">
+                          {new Date(log.created_at).toLocaleString()}
+                        </span>
+                      </div>
+                      <p className="mt-1.5 text-xs text-[#424245] dark:text-[#d1d1d6]">
+                        {log.details}
+                      </p>
+                      <p className="mt-1 font-mono text-[11px] text-[#86868b]">
+                        Actor: {log.actor_email} [{log.actor_role}] · IP:{" "}
+                        {log.ip_address}
+                      </p>
+                    </motion.div>
+                  ))}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </main>
+      </div>
+    </MotionConfig>
   );
 }
